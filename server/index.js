@@ -10,6 +10,8 @@
 //                             allow, always, deny or terminal
 //   GET  /                    the panel (also what the Electron window loads)
 //   GET  /debug               raw live view of the state
+//   POST /api/orchestrator/refresh  run the digest now
+//   POST /api/orchestrator/relay    {text}: your words to every open Claude Code session
 //
 // Every POST needs this run's token: hooks and the Stream Deck plugin read it
 // from ~/.claude-codex-cockpit/server.json, the panel gets it inside its own
@@ -28,6 +30,7 @@ const { Approvals } = require('./approvals');
 const { projectName } = require('./describe-request');
 const { SavedRules } = require('./saved-rules');
 const { SessionsSource } = require('./sessions');
+const { Orchestrator, isOwnRun } = require('./orchestrator');
 const { SseHub } = require('./sse');
 const { version } = require('../package.json');
 
@@ -56,14 +59,22 @@ function createApp({
   audit = false,
   // Hold a request only while a panel or Stream Deck keys are there to show it.
   requireViewer = true,
+  // Off unless the config turns it on: tests and the Stream Deck's own server
+  // start never spawn claude.
+  orchestrator: orchestratorConfig = { enabled: false },
   log = console.log,
 } = {}) {
   const files = config.paths(home);
   const claude = new ClaudeUsageSource({ dir: files.claudeStatusline, accountFile: claudeAccountFile });
   const codex = new CodexUsageSource({ home: codexHome });
-  const sessions = new SessionsSource({ claudeDir, codexUsage: codex });
+  // The digest's own claude runs register as sessions too: never show them.
+  const sessions = new SessionsSource({ claudeDir, codexUsage: codex, hide: (s) => isOwnRun(files.home, s.cwd) });
   const approvals = new Approvals({ rules: new SavedRules(files.savedRules) });
   const hub = new SseHub();
+  // The digest runs only while something shows it: a panel (panel=1), or
+  // Stream Deck session keys (digest=1). The other keys don't count.
+  const readers = new Set();
+  const orchestrator = new Orchestrator({ ...orchestratorConfig, sessions, home: files.home, watched: () => readers.size > 0, log });
   const token = crypto.randomBytes(24).toString('base64url');
   const startedAt = Date.now();
   let boundPort = port;
@@ -95,6 +106,11 @@ function createApp({
       },
       approvals: approvals.list(),
       projects: groupSessions(sessions.sessions, approvals.list()),
+      // The session you typed into last and its evidence folder, for the
+      // Stream Deck's Evidence key; null before you have typed anywhere.
+      evidence: sessions.evidence,
+      // The digest: what needs you, what shows across sessions, a line each.
+      orchestrator: orchestrator.view(),
     };
   }
 
@@ -117,6 +133,7 @@ function createApp({
 
   approvals.on('change', () => hub.broadcast('state', state()));
   sessions.on('change', () => hub.broadcast('state', state()));
+  orchestrator.on('change', () => hub.broadcast('state', state()));
   approvals.on('settled', (item, decision, reason) => {
     log(`${clock()}  ${decision.padEnd(6)}  ${item.agent.padEnd(6)}  ${item.project}  ${item.title}  (${reason})`);
     if (audit) appendAudit(files.approvalsLog, item, decision, reason);
@@ -138,6 +155,8 @@ function createApp({
       if (!hasToken(req)) return sendJson(res, 401, { error: 'missing or wrong token' });
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return sendJson(res, 415, { error: 'expected application/json' });
       if (pathname === '/api/approvals') return openApproval(req, res);
+      if (pathname === '/api/orchestrator/refresh') return refreshDigest(req, res);
+      if (pathname === '/api/orchestrator/relay') return relayMessage(req, res);
       const match = /^\/api\/approvals\/([0-9a-f-]{36})$/.exec(pathname);
       if (match) return answerApproval(req, res, match[1]);
       return sendJson(res, 404, { error: 'not found' });
@@ -153,7 +172,12 @@ function createApp({
         return sendJson(res, 200, state());
       case '/api/events':
         hub.open(res);
-        return hub.send(res, 'state', state());
+        if (/[?&](panel|digest)=1(&|$)/.test(req.url)) {
+          readers.add(res);
+          res.on('close', () => readers.delete(res));
+        }
+        hub.send(res, 'state', state());
+        return orchestrator.poke(); // a reader may have just come
     }
     if (STATIC[pathname]) return sendFile(res, ...STATIC[pathname]);
     sendJson(res, 404, { error: 'not found' });
@@ -213,6 +237,29 @@ function createApp({
     sendJson(res, 200, { ok: true });
   }
 
+  async function refreshDigest(req, res) {
+    try {
+      await readJson(req, 1024);
+    } catch {}
+    if (!orchestrator.refresh()) return sendJson(res, 503, { error: 'the orchestrator is off' });
+    sendJson(res, 202, { ok: true });
+  }
+
+  async function relayMessage(req, res) {
+    let body;
+    try {
+      body = await readJson(req, 16 * 1024);
+    } catch (err) {
+      return sendJson(res, err.status || 400, { error: err.message });
+    }
+    try {
+      const r = await orchestrator.relay(body?.text);
+      sendJson(res, 200, { ok: true, sentTo: r.sentTo, failed: r.failed });
+    } catch (err) {
+      sendJson(res, err.status || 502, { error: err.message });
+    }
+  }
+
   function hasToken(req) {
     const got = Buffer.from(String(req.headers['x-cockpit-token'] || ''));
     const want = Buffer.from(token);
@@ -254,6 +301,7 @@ function createApp({
     codex,
     sessions,
     approvals,
+    orchestrator,
     state,
     logUsage,
     get port() {
@@ -273,6 +321,7 @@ function createApp({
           claude.start();
           codex.start();
           sessions.start(); // after codex: it reads codex.recentFiles
+          orchestrator.start();
           claude.on('change', onUsageChange('claude'));
           codex.on('change', onUsageChange('codex'));
           resolve(boundPort);
@@ -284,6 +333,7 @@ function createApp({
       claude.stop();
       codex.stop();
       sessions.stop();
+      orchestrator.stop();
       hub.close();
       removeServerFile();
       return new Promise((resolve) => {
@@ -440,7 +490,7 @@ async function main() {
     console.error(`cockpit: ignoring ${files.config}: ${err.message}`);
   }
   const port = config.resolvePort(cfg);
-  const app = createApp({ port, audit: cfg.approvals?.log !== false });
+  const app = createApp({ port, audit: cfg.approvals?.log !== false, orchestrator: { enabled: true, ...(cfg.orchestrator || {}) } });
   try {
     await app.start();
   } catch (err) {

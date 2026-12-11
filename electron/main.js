@@ -4,7 +4,7 @@
 // Stream Deck plugin starts), otherwise starts one as a child process with
 // Electron's own Node, so no system Node is needed.
 
-const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, screen, shell } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -100,7 +100,8 @@ function createWindow() {
     minHeight: 120,
     frame: false,
     alwaysOnTop: saved.pinned,
-    backgroundColor: '#0d0f12',
+    // The panel follows the system theme; this is what shows before it paints.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#f2f2f7',
     title: 'Claude Codex Cockpit',
     icon: fs.existsSync(ICON) ? ICON : undefined,
     show: false,

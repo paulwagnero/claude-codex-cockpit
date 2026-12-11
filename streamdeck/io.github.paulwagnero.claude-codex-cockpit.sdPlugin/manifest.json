@@ -5,7 +5,7 @@
   "Author": "Paul Wagner",
   "Description": "Claude Code and Codex usage limits on your keys, and Allow, Always or Deny for the request that is waiting. Needs the Claude Codex Cockpit app running.",
   "URL": "https://github.com/paulwagnero/claude-codex-cockpit",
-  "Version": "0.2.0.0",
+  "Version": "0.3.0.0",
   "SDKVersion": 2,
   "Software": { "MinimumVersion": "7.1" },
   "OS": [
@@ -98,6 +98,46 @@
       "Tooltip": "Codex's usage bars. The key glows while a Codex request is next in line, and a press allows it once",
       "Icon": "imgs/actions/usage",
       "States": [{ "Image": "imgs/keys/codex-allow", "ShowTitle": false }],
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false
+    },
+    {
+      "UUID": "io.github.paulwagnero.claude-codex-cockpit.evidence",
+      "Name": "Evidence folder",
+      "Tooltip": "The evidence folder of the session you typed into last, with its screenshot count. Press to open it with the newest screenshot selected, hold to open that screenshot",
+      "Icon": "imgs/actions/evidence",
+      "States": [{ "Image": "imgs/keys/evidence", "ShowTitle": false }],
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false
+    },
+    {
+      "UUID": "io.github.paulwagnero.claude-codex-cockpit.report",
+      "Name": "Bug report",
+      "Tooltip": "The bug report of the session you typed into last: the BUG-*.md it named last, or the newest beside its evidence folder. Press to open it in VS Code, hold to show the file",
+      "Icon": "imgs/actions/report",
+      "States": [{ "Image": "imgs/keys/report", "ShowTitle": false }],
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false
+    },
+    {
+      "UUID": "io.github.paulwagnero.claude-codex-cockpit.jira",
+      "Name": "Copy for Jira",
+      "Tooltip": "The session's bug report checked against the Jira rules. Press to copy its steps to reproduce, actual and expected result as the ticket reads them, hold to copy its title. A report that breaks a rule is not copied, and the key says what to fix",
+      "Icon": "imgs/actions/jira",
+      "States": [{ "Image": "imgs/keys/jira", "ShowTitle": false }],
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false
+    },
+    {
+      "UUID": "io.github.paulwagnero.claude-codex-cockpit.session",
+      "Name": "Session",
+      "Tooltip": "One open session per key: its ticket, where it stands in a few words, and its status. Put it on several keys; they take the sessions left to right, top to bottom",
+      "Icon": "imgs/actions/session",
+      "States": [{ "Image": "imgs/keys/session", "ShowTitle": false }],
       "Controllers": ["Keypad"],
       "UserTitleEnabled": false,
       "SupportedInMultiActions": false

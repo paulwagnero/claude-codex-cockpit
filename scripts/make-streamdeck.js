@@ -42,6 +42,9 @@ const PROFILES = [
   },
 ];
 const MINI_MODEL = '20GAI9901';
+// On no bundled profile: drag them onto a free key, such as the bottom row of
+// the top-row profile. Session goes on as many keys as you like.
+const OPTIONAL = ['evidence', 'report', 'jira', 'session'];
 
 const keyImageFile = (action) => path.join(DIR, 'imgs', 'keys', `${action}.svg`);
 const profileFile = (profile) => path.join(DIR, `${profile.file}.streamDeckProfile`);
@@ -130,4 +133,4 @@ if (require.main === module) {
   console.log(`wrote ${keys.ACTIONS.length} key images and ${PROFILES.length} profiles`);
 }
 
-module.exports = { PROFILES, keyImage, keyImageFile, profileZip, profileFile };
+module.exports = { PROFILES, OPTIONAL, keyImage, keyImageFile, profileZip, profileFile };

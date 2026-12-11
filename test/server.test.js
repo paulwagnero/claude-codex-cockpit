@@ -6,6 +6,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { createApp } = require('../server');
+const { waitFor } = require('./helpers');
 
 // Temp homes for both cockpit and Codex: tests never read the real ~/.codex.
 async function startApp(t) {
@@ -108,6 +109,51 @@ test('SSE sends state on connect and again when a snapshot lands', async (t) => 
   assert.equal(w.usedPercent, 23.5);
   assert.equal(w.resetsAt, resetsAt);
   assert.equal(w.level, 'hot'); // 23.5% used with only 10% of the window gone
+});
+
+test('the digest runs only while something reads it: a panel, or Stream Deck session keys', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-srv-'));
+  const claudeDir = path.join(home, 'claude');
+  fs.mkdirSync(path.join(claudeDir, 'sessions'), { recursive: true });
+  const live = { pid: process.pid, sessionId: 'live-1', cwd: path.join(home, 'shop'), status: 'idle', updatedAt: Date.now() };
+  fs.writeFileSync(path.join(claudeDir, 'sessions', `${process.pid}.json`), JSON.stringify(live));
+  const calls = [];
+  const run = async () => {
+    calls.push(Date.now());
+    return { summary: 'All quiet.', needsYou: [], noticed: [], sessions: [{ id: 'live-1', state: 'you', line: 'Waits for you', short: 'Waits for you' }] };
+  };
+  const orchestrator = { enabled: true, run, quietMs: 0, maxWaitMs: 0, minGapMs: 0 };
+  const app = createApp({ port: 0, home, codexHome: path.join(home, 'codex'), claudeDir, claudeAccountFile: path.join(home, 'claude.json'), orchestrator, log: () => {} });
+  await app.start();
+  t.after(async () => {
+    await app.stop();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const open = (urlPath) =>
+    new Promise((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port: app.port, path: urlPath }, (res) => resolve({ req, res }));
+      req.on('error', reject);
+      t.after(() => req.destroy());
+    });
+
+  // The usage and request keys: no reader.
+  const plain = await open('/api/events');
+  await sseReader(plain.res)();
+  assert.equal(app.orchestrator.watched(), false);
+  assert.equal(calls.length, 0);
+
+  // Session keys read it.
+  const keys = await open('/api/events?digest=1');
+  await sseReader(keys.res)();
+  assert.equal(app.orchestrator.watched(), true);
+  await waitFor(() => calls.length === 1);
+  keys.req.destroy();
+  await waitFor(() => app.orchestrator.watched() === false);
+
+  // So does a panel.
+  const panel = await open('/api/events?panel=1');
+  await sseReader(panel.res)();
+  assert.equal(app.orchestrator.watched(), true);
 });
 
 test('Codex usage from CODEX_HOME shows up in the state', async (t) => {

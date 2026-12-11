@@ -144,6 +144,210 @@ test('Codex sessions come from recent rollouts; an old "working" one reads as qu
   assert.equal(src.sessions.length, 0, 'not touched in 8 hours: not listed');
 });
 
+test('evidence: the session you typed into last, the folder its tools touched or a ticket you typed since', (t) => {
+  const claudeDir = tempDir(t);
+  const cwd = path.join(claudeDir, 'qa');
+  const a480 = path.join(cwd, 'shop', 'test-cases', 'PROJ-480-checkout', 'evidence');
+  const s9733 = path.join(cwd, 'shop', 'test-cases', 'WEB-9733-overtime', 'evidence');
+  for (const d of [a480, s9733]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(a480, '01-start.png'), '');
+  const registry = path.join(claudeDir, 'sessions');
+  fs.mkdirSync(registry, { recursive: true });
+  // Two live sessions in one folder: this process and the test runner.
+  fs.writeFileSync(path.join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'one', cwd, status: 'idle' }));
+  fs.writeFileSync(path.join(registry, `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, sessionId: 'two', cwd, status: 'idle' }));
+  const transcripts = path.join(claudeDir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'));
+  fs.mkdirSync(transcripts, { recursive: true });
+  const write = (id, ...entries) => fs.appendFileSync(path.join(transcripts, `${id}.jsonl`), jsonl(...entries));
+  const typed = (s, text) => ({ type: 'user', timestamp: ts(s), origin: { kind: 'human' }, message: { role: 'user', content: text } });
+  const tool = (s, input) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${s}`, name: 'Write', input }] } });
+
+  const src = new SessionsSource({ claudeDir });
+  src.rescan();
+  assert.equal(src.evidence, null, 'nothing typed anywhere yet');
+
+  write('one', typed(1, '/func PROJ-480'), tool(2, { file_path: path.join(a480, '02-error.png'), content: 'png' }));
+  write('two', typed(5, 'hello'));
+  src.rescan();
+  assert.equal(src.evidence.sessionId, 'two', 'typed into last');
+  assert.equal(src.evidence.folder, null, 'and it has no evidence folder');
+
+  write('one', typed(9, 'are the screenshots there?'));
+  src.rescan();
+  assert.equal(src.evidence.sessionId, 'one');
+  assert.equal(src.evidence.folder, a480, 'the folder its tools wrote to');
+  assert.equal(src.evidence.label, 'PROJ-480');
+  assert.equal(src.evidence.images, 1);
+
+  write('one', typed(12, 'now test WEB-9733'));
+  src.rescan();
+  assert.equal(src.evidence.folder, s9733, 'a ticket typed after the last write wins');
+
+  write('one', tool(13, { file_path: path.join(a480, '03-again.png') }));
+  src.rescan();
+  assert.equal(src.evidence.folder, a480, 'until the tools touch a folder again');
+
+  write('two', { type: 'user', timestamp: ts(20), origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>done</task-notification>' } });
+  src.rescan();
+  assert.equal(src.evidence.sessionId, 'one', 'a background task finishing is not you typing');
+});
+
+// One live session in a QA folder with an PROJ-480 evidence folder; returns
+// where to write its transcript.
+function qaSession(t, registry) {
+  const claudeDir = tempDir(t);
+  const cwd = path.join(claudeDir, 'qa');
+  const a480 = path.join(cwd, 'shop', 'test-cases', 'PROJ-480-checkout', 'evidence');
+  fs.mkdirSync(a480, { recursive: true });
+  fs.mkdirSync(path.join(claudeDir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(claudeDir, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'qa-1', cwd, status: 'busy', ...registry }));
+  const transcripts = path.join(claudeDir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'));
+  fs.mkdirSync(transcripts, { recursive: true });
+  return { claudeDir, cwd, a480, transcript: path.join(transcripts, 'qa-1.jsonl') };
+}
+const shots = (from, n) => Array.from({ length: n }, (_, i) => ({ type: 'user', timestamp: ts(from + i), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${from + i}`, content: 'x'.repeat(100 * 1024) }] } }));
+const said = (s, text) => ({ type: 'user', timestamp: ts(s), origin: { kind: 'human' }, message: { role: 'user', content: text } });
+
+test('evidence: a cockpit started late still finds what a session did before the tail', (t) => {
+  const q = qaSession(t);
+  // The evidence folder named early, then 300 KB of screenshots, then "continue" after an account switch.
+  const named = { type: 'assistant', timestamp: ts(2), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'w', name: 'Write', input: { file_path: path.join(q.a480, '01.png') } }] } };
+  fs.writeFileSync(q.transcript, jsonl(said(1, 'test it'), named, ...shots(3, 3), said(9, 'continue')));
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+  src.rescan();
+  assert.equal(src.evidence.folder, q.a480);
+  assert.equal(src.evidence.promptAt, Date.parse(ts(9)));
+});
+
+test('evidence: a prompt further back than the tail is still found', (t) => {
+  const q = qaSession(t);
+  fs.writeFileSync(q.transcript, jsonl(said(1, '/func PROJ-480'), ...shots(2, 3)));
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+  src.rescan();
+  assert.equal(src.evidence?.sessionId, 'qa-1');
+  assert.equal(src.evidence.promptAt, Date.parse(ts(1)));
+  assert.equal(src.evidence.folder, q.a480, 'and the ticket typed with it');
+});
+
+test('bug report: the one the session named last, else the newest beside its evidence', (t) => {
+  const q = qaSession(t, { name: 'Checkout PROJ-480' });
+  const caseFolder = path.dirname(q.a480);
+  const first = path.join(caseFolder, 'BUG-first.md');
+  const second = path.join(caseFolder, 'BUG-second.md');
+  for (const f of [first, second]) fs.writeFileSync(f, '');
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(second, past, past); // the older file, named last
+  const wrote = (s, file) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `w${s}`, name: 'Write', input: { file_path: file, content: 'BUG-first.md' } }] } });
+  const replied = (s, text) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'text', text }] } });
+
+  fs.writeFileSync(q.transcript, jsonl(said(1, 'go')));
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+  src.rescan();
+  assert.equal(src.evidence.report.file, first, 'named nowhere: the newest beside the evidence');
+
+  fs.appendFileSync(q.transcript, jsonl(wrote(2, second)));
+  src.rescan();
+  assert.equal(src.evidence.report.file, second, 'the one its tools wrote');
+  assert.equal(src.evidence.report.title, 'second');
+
+  fs.appendFileSync(q.transcript, jsonl(replied(3, 'Both are filed; the first is `BUG-first.md`.')));
+  src.rescan();
+  assert.equal(src.evidence.report.file, first, 'a reply naming just the file, found in the case folder');
+});
+
+test('mode: test cases written after the last bug report switch the keys, reading them does not', (t) => {
+  const q = qaSession(t, { name: 'Checkout PROJ-480' });
+  const caseFolder = path.dirname(q.a480);
+  const bug = path.join(caseFolder, 'BUG-first.md');
+  const tc = path.join(caseFolder, 'TC1_Verify_x.csv');
+  for (const f of [bug, tc, path.join(caseFolder, 'Create-Jira-Tests-PROJ-480.cmd')]) fs.writeFileSync(f, '');
+  const use = (s, name, input) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `u${s}`, name, input }] } });
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+
+  fs.writeFileSync(q.transcript, jsonl(said(1, 'write it up'), use(2, 'Write', { file_path: bug, content: '' })));
+  src.rescan();
+  assert.equal(src.evidence.mode, 'report');
+
+  fs.appendFileSync(q.transcript, jsonl(said(3, '/tcs PROJ-480'), use(4, 'Write', { file_path: tc, content: '' })));
+  src.rescan();
+  assert.equal(src.evidence.mode, 'cases');
+  assert.equal(src.evidence.cases.count, 1);
+  assert.equal(src.evidence.cases.cmd, path.join(caseFolder, 'Create-Jira-Tests-PROJ-480.cmd'));
+
+  fs.appendFileSync(q.transcript, jsonl(use(5, 'Write', { file_path: bug, content: '' })));
+  src.rescan();
+  assert.equal(src.evidence.mode, 'report', 'a bug report written after them switches back');
+
+  fs.appendFileSync(q.transcript, jsonl(said(6, '/func PROJ-480'), use(7, 'Read', { file_path: tc }), use(8, 'PowerShell', { command: `Get-Content "${tc}"` })));
+  src.rescan();
+  assert.equal(src.evidence.mode, 'report', 'reading the cases, by a tool or a shell command, is not new test cases');
+});
+
+test('bug reports of the latest output: what the last turn wrote or named, in the order its reply names them', (t) => {
+  const q = qaSession(t, { name: 'WEB-9544 login page' });
+  const caseFolder = path.dirname(q.a480);
+  const quick = path.join(caseFolder, 'BUG-quick-approval-missed.md');
+  const emails = path.join(caseFolder, 'BUG-emails-never-finish.md');
+  const old = path.join(caseFolder, 'BUG-from-last-week.md');
+  for (const f of [quick, emails, old]) fs.writeFileSync(f, '# x');
+  const use = (s, name, input) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `u${s}`, name, input }] } });
+  const reply = (s, text) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'text', text }] } });
+  const names = (src) => src.evidence.reports.map((r) => path.basename(r.file));
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+
+  // As in the real session: one report a turn, and the second turn's reply names both.
+  fs.writeFileSync(
+    q.transcript,
+    jsonl(
+      said(1, 'run it'), use(2, 'Write', { file_path: old, content: '' }),
+      said(3, 'next one'), use(4, 'Write', { file_path: quick, content: 'see BUG-from-last-week.md' }), reply(5, 'Written up as `BUG-quick-approval-missed.md`.'),
+      said(6, 'why did you stop'), use(7, 'Read', { file_path: quick }), use(8, 'Write', { file_path: emails, content: '' }),
+      reply(9, `Two bug reports:\n1. ${quick}\n2. ${emails}`),
+    ),
+  );
+  src.rescan();
+  assert.deepEqual(names(src), ['BUG-quick-approval-missed.md', 'BUG-emails-never-finish.md'], "the last reply's two, in its order; not last week's");
+
+  fs.appendFileSync(q.transcript, jsonl(said(10, '/effort max'), said(11, 'thanks, looks good')));
+  src.rescan();
+  assert.deepEqual(names(src), ['BUG-quick-approval-missed.md', 'BUG-emails-never-finish.md'], 'turns with no bug output leave the set alone');
+
+  fs.appendFileSync(q.transcript, jsonl(said(12, 'look at BUG-from-last-week.md again'), use(13, 'Read', { file_path: old })));
+  src.rescan();
+  assert.equal(names(src).length, 2, 'a report you typed or a tool only read is not output');
+
+  fs.appendFileSync(q.transcript, jsonl(said(14, 'fix the title of the emails one'), use(15, 'Edit', { file_path: emails, old_string: 'a', new_string: 'b' }), reply(16, 'Fixed the title.')));
+  src.rescan();
+  assert.deepEqual(names(src), ['BUG-emails-never-finish.md'], 'the latest output is the one report it edited');
+});
+
+test('bug reports of the latest output survive a turn longer than the tail', (t) => {
+  const q = qaSession(t);
+  const caseFolder = path.dirname(q.a480);
+  const one = path.join(caseFolder, 'BUG-one.md');
+  const two = path.join(caseFolder, 'BUG-two.md');
+  for (const f of [one, two]) fs.writeFileSync(f, '');
+  const use = (s, file) => ({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content: [{ type: 'tool_use', id: `w${s}`, name: 'Write', input: { file_path: file, content: '' } }] } });
+  // The first report, then 300 KB of screenshots, then the second: the tail sees only the second.
+  fs.writeFileSync(q.transcript, jsonl(said(1, '/func'), use(2, one), ...shots(3, 3), use(9, two)));
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+  src.rescan();
+  assert.deepEqual(src.evidence.reports.map((r) => path.basename(r.file)).sort(), ['BUG-one.md', 'BUG-two.md']);
+  fs.appendFileSync(q.transcript, jsonl(use(20, two)));
+  src.rescan();
+  assert.equal(src.evidence.reports.length, 2, 'a later read of the same turn keeps what the history read found');
+});
+
+test('evidence: the ticket in the name you gave the session, when its tools named no folder', (t) => {
+  const q = qaSession(t, { name: 'Checkout flow rework v2 PROJ-480' });
+  // A ticket typed since that has no evidence folder is passed over.
+  fs.writeFileSync(q.transcript, jsonl(said(1, 'continue'), said(2, 'what about WEB-9820?')));
+  const src = new SessionsSource({ claudeDir: q.claudeDir });
+  src.rescan();
+  assert.equal(src.evidence.folder, q.a480);
+  assert.equal(src.evidence.name, 'Checkout flow rework v2 PROJ-480');
+});
+
 const session = (agent, id, cwd, status, lastActivityAt) => ({
   agent,
   id,

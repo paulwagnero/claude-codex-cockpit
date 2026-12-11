@@ -215,6 +215,30 @@ allow.
 - **Logs:** `~/.claude-codex-cockpit/streamdeck.log`, and `server.log` for a
   server the plugin started.
 
+## Orchestrator
+
+- **What it reads:** for each session active in the last 12 hours, at most
+  14: its title, folder and status, your last message to it, its last reply,
+  its recent steps and any messages it got from other sessions. Files listed
+  in `orchestrator.contextFiles` are added too, the first 6,000 characters of
+  each, such as a shared notes file.
+- **How it runs:** `claude -p --model haiku` with `--tools ''`,
+  `--setting-sources ''`, `--strict-mcp-config` and
+  `--no-session-persistence`, and thinking off. It works in an `orchestrator`
+  folder inside the data folder, and the panel leaves out sessions from
+  there, so its runs never show up as windows or ask for permission.
+- **When:** the first summary at once, then when the sessions settle: 15
+  seconds after the last change, 90 seconds at most, and never sooner than a
+  minute after the last run. Only while something reads it: an open window or
+  Session keys on a Stream Deck. Other keys don't count.
+- **The relay** (the box at the bottom of the window) is a separate
+  `claude -p` run, allowed only the ListAgents and SendMessage tools, in a
+  `cockpit-relay` folder inside the data folder. It lists the open Claude Code
+  sessions and sends each your words, with who sent them
+  (`orchestrator.userName`) and when. At most 1,000 characters. It needs a
+  Claude Code version that has those two tools.
+- **Errors** show in the window's headline and in `server.log`.
+
 ## Settings
 
 Optional file: `~/.claude-codex-cockpit/config.json`.
@@ -226,6 +250,11 @@ Optional file: `~/.claude-codex-cockpit/config.json`.
 | `approvals.claude` / `approvals.codex` | `true` | `false` for just one tool |
 | `approvals.unattendedWaitSec` | `60` | longest wait for headless Claude runs |
 | `approvals.log` | `true` | write `approvals.log` |
+| `orchestrator.enabled` | `true` | `false` turns the summaries and the relay off |
+| `orchestrator.model` | `haiku` | the model both use |
+| `orchestrator.contextFiles` | `[]` | files the summaries also read, such as shared notes |
+| `orchestrator.userName` | `the user` | your name, in the relay's "From ..." line |
+| `orchestrator.command` | found on its own | the path to `claude`, if it isn't found |
 
 `CLAUDE_CODEX_COCKPIT_HOME` moves the data folder. `CLAUDE_CONFIG_DIR` and
 `CODEX_HOME` work the same way they do for the tools themselves.
@@ -276,3 +305,5 @@ node scripts/screenshots.js   # README screenshots, from made-up data
   asks for an explicit first launch.
 - **Linux** isn't packaged. Running from source might work, but it's
   untested.
+- **The relay** has been tested against a stand-in for `claude`, not yet on
+  live sessions.
