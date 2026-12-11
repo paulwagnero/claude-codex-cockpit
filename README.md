@@ -11,7 +11,9 @@ switching to the terminal. It can put the same things on a Stream Deck.
 </p>
 
 I made it to sit on a second monitor while I work in VS Code's terminal. It
-runs on Windows and macOS, and everything stays on your computer.
+runs on Windows and macOS. Everything stays on your computer except the short
+summaries of your sessions, which Claude Haiku writes through your own Claude
+Code (see **Orchestrator** below).
 
 ## What it shows
 
@@ -36,6 +38,24 @@ opens in that session's row, showing the exact command, and you get
 across the desk. **Always** approves and stops asking. For Claude Code, that
 saves the rule its own "don't ask again" would save. For a Codex command, the
 cockpit remembers the exact command in that folder.
+
+**Orchestrator.** Claude Haiku reads what each open session last said and
+sums it up at the top of the window: one line on everything that doesn't need
+you, **Needs you** (up to three things only you can do, such as a question a
+session asked you), **Put together** (up to three things that only show when
+the sessions are read side by side, such as two sessions doing the same job)
+and a short line under each session. It runs `claude -p` on your own Claude
+Code sign-in, with no tools, settings or MCP servers, so it can only write
+text back. It runs only while the window is open or Session keys are on a
+Stream Deck, once the sessions settle, at most once a minute. The refresh
+button at the top runs it at once.
+
+The box at the bottom, **Tell every window something**, sends your words
+unchanged to every open Claude Code session. Codex sessions don't get it.
+
+Each run counts toward your Claude usage like any other Claude Code request.
+To turn the summaries and the box off, put `"orchestrator": { "enabled": false }`
+in `~/.claude-codex-cockpit/config.json`.
 
 **Stream Deck.** Laid out for a Stream Deck Mini, in two profiles:
 
@@ -94,8 +114,8 @@ status with how long it has been in it. A session waiting on you is framed.
 Put it on as many keys as you like. They fill left to right, top to bottom,
 in the panel's order (waiting on you, then working, then the rest), and a
 session keeps its key while it stays among the first ones. The few words come
-from the digest, the short summaries the cockpit asks Claude Haiku for, which
-also runs while a session key is on screen with the panel closed. Without it
+from the orchestrator's summaries (see above), which also run while a session
+key is on screen with the window closed. Without them
 a key shows what the session waits for, or its last words. A press does
 nothing.
 
@@ -182,8 +202,13 @@ the cockpit's actions onto keys yourself:
   time Claude Code gets a response.
 - **The "out in …" note is an estimate** based on your recent pace, not a
   promise.
-- **It stays local.** The app only listens on 127.0.0.1 and makes no network
-  requests. It reads files that Claude Code and Codex already write.
+- **It stays local, apart from the summaries.** The app only listens on
+  127.0.0.1 and makes no network requests of its own. It reads files that
+  Claude Code and Codex already write. For the summaries, what your sessions
+  last said goes to Claude Haiku through your own Claude Code, the same way
+  your sessions themselves talk to Claude.
+- **The summaries can be wrong.** A small model writes them, so when one
+  disagrees with a session's own row, trust the row.
 
 ## If something's off
 
