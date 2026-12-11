@@ -46,6 +46,61 @@ cockpit remembers the exact command in that folder.
   glows yellow, and pressing it allows that request once. Requests are taken
   one at a time, oldest first.
 
+Two more keys are on no profile, for you to drag onto free ones. Both follow
+the session you last typed into, Claude Code or Codex:
+
+- **Evidence folder** shows the `evidence` folder that session's tools last
+  touched, or the one named after a ticket you typed (`/func PROJ-480`) or in
+  the session's name, with its screenshot count. Press it to open the folder
+  with the newest screenshot selected; hold it to open that screenshot.
+- **Bug report** opens every bug report of that session's latest output in a
+  new Sublime Text window (VS Code when Sublime isn't installed): the
+  `BUG-*.md` files of the last turn that wrote one or whose reply named one, in
+  the order the reply lists them, so a report written a turn earlier and
+  summed up in the last reply comes too. Reports a tool only read, or that you
+  typed, don't count. With no such turn, it opens the report the session named
+  last, or the newest beside its evidence folder. Hold it to show the first
+  file in Explorer.
+- **Copy for Jira** checks that report against the rules its Jira ticket
+  follows: numbered steps starting with the log-in line, no full stop ending
+  a sentence, no em dash or Markdown, a title of 70 characters at most. It
+  shows *ready*, or what to fix. Press it to copy the Steps to reproduce,
+  Actual result and Expected result exactly as the ticket reads them; hold it
+  to copy the title. A report that breaks a rule copies nothing.
+
+When that session's latest output is test cases rather than a bug report (it
+wrote `TC<n>_*.csv` files, or named its `Create-Jira-Tests-<STORY>.cmd`, after
+the last `BUG-*.md`), all three keys switch to them:
+
+- **Evidence folder** shows the case folder and its case count, and opens it.
+- **Bug report** opens every case file at once in a new Sublime Text window
+  (VS Code when Sublime isn't installed), ready to copy from:
+  `XRAY-IMPORT.md` first, for the titles and descriptions the CSVs don't hold,
+  then `TC1`, `TC2` ... in number order.
+- **Copy for Jira** runs `Create-Jira-Tests-<STORY>.cmd` in its own window
+  (hold: show the file). The cmd checks Jira read-only first and creates
+  nothing until you type `CREATE` and the count; run again, it creates only
+  the cases still missing. Once jira-bulk has proved every case is in Jira,
+  the key turns to **JIRA** and a press opens their Tests in a new Chrome
+  window, TC1's first, to sit beside the files. Proof is the tool's own
+  record, in the folder the cmd names: a Test it created and read back
+  (`VerifiedCreatedAndLinked` in an execution journal) or one its last dry run
+  found already linked to the story (`AlreadyLinked`). Until then the key
+  shows how many of the cases are in Jira.
+
+**Session** keys show your open sessions, one per key: the ticket key in the
+session's name (or the name itself), where it stands in a few words, and its
+status with how long it has been in it. A session waiting on you is framed.
+Put it on as many keys as you like. They fill left to right, top to bottom,
+in the panel's order (waiting on you, then working, then the rest), and a
+session keeps its key while it stays among the first ones. The few words come
+from the digest, the short summaries the cockpit asks Claude Haiku for, which
+also runs while a session key is on screen with the panel closed. Without it
+a key shows what the session waits for, or its last words. A press does
+nothing.
+
+Reading cases, as a `/func` run does, doesn't switch them.
+
 ## Install
 
 Download the latest version from the
